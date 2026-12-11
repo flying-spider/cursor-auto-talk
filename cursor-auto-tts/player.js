@@ -106,8 +106,14 @@ while ($true) {
 }
 `;
 
-let currentChild = null;
+// 所有正在跑的前台播放/语音进程。以前只记一个 currentChild，
+// 一旦停止和播放擦肩而过（前一个进程刚退、新进程还没起来），
+// 停止就找不到可杀的目标，用户听到的是「按了停止还在念」。
+const running = new Set();
 let daemon = null;
+// 每次 stop() 递增。播放请求带着自己出发时的代号进来，
+// 代号对不上说明中途被停止过，直接放弃这一次播放，不再开声音。
+let stopEpoch = 0;
 
 function log(msg) {
   try {
@@ -162,7 +168,7 @@ function run(cmd, args, opts) {
       resolve(false);
       return;
     }
-    currentChild = child;
+    running.add(child);
     if (typeof input === 'string' && child.stdin) {
       try { child.stdin.end(input); } catch (e) { /* ignore */ }
     }
@@ -170,7 +176,7 @@ function run(cmd, args, opts) {
     const finish = (ok) => {
       if (settled) return;
       settled = true;
-      if (currentChild === child) currentChild = null;
+      running.delete(child);
       resolve(ok);
     };
     child.on('error', (e) => {
@@ -179,6 +185,19 @@ function run(cmd, args, opts) {
     });
     child.on('close', (code) => finish(code === 0));
   });
+}
+
+/** 先礼后兵地结束一个子进程：先 SIGTERM，200ms 后还在就 SIGKILL。 */
+function killChild(child) {
+  if (!child) return;
+  try { child.kill('SIGTERM'); } catch (e) { /* ignore */ }
+  const timer = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
+      log('SIGKILL pid=' + child.pid);
+    }
+  }, 200);
+  if (timer.unref) timer.unref();
 }
 
 /* ------------------------------ 常驻播放进程 ------------------------------ */
@@ -366,9 +385,17 @@ function tempMp3Path() {
 /**
  * 播放一段 mp3 buffer，resolve 表示播完（或失败/被打断）。
  * 临时文件在播放结束后清理。
+ *
+ * opts.shouldPlay: 返回 false 时立刻放弃这次播放（队列被打断后用来兜住
+ *   「停止刚好发生在写文件与起进程之间」的竞态，不再凭空冒出声音）。
  */
-async function playMp3Buffer(buf) {
+async function playMp3Buffer(buf, opts) {
+  const o = opts || {};
+  const cancelled = () => (typeof o.shouldPlay === 'function' ? !o.shouldPlay() : false);
+
   if (!buf || !buf.length) return false;
+  if (cancelled()) return false;
+  const epoch = stopEpoch;
   const file = tempMp3Path();
   try {
     fs.writeFileSync(file, buf);
@@ -377,10 +404,13 @@ async function playMp3Buffer(buf) {
     return false;
   }
   try {
+    if (cancelled() || epoch !== stopEpoch) return false;
     if (IS_WIN) {
       const ok = await playViaDaemonWithWatchdog(file, buf);
       if (ok) return true;
-      // 常驻进程不可用（还没起来/挂了/MCI 报错/卡住）时退回一次性进程
+      // 常驻进程不可用（还没起来/挂了/MCI 报错/卡住）时退回一次性进程；
+      // 但如果这次失败是因为「刚刚被停止」（守护进程被收掉了），就不要再出声
+      if (cancelled() || epoch !== stopEpoch) return false;
       if (!daemon) return await playMp3File(file);
       return false;
     }
@@ -391,7 +421,14 @@ async function playMp3Buffer(buf) {
   }
 }
 
+/**
+ * 立即停止播放。
+ * 关键在于「把所有还在跑的播放进程都杀掉」：macOS 上是 afplay，Linux 上是
+ * ffplay/mpg123，Windows 上是一次性 powershell 或常驻进程。杀掉之后再起的
+ * 播放要靠 stopEpoch 识别并自行放弃。
+ */
 function stop() {
+  stopEpoch++;
   setStopFlag();
   if (daemon) {
     const d = daemon;
@@ -405,16 +442,15 @@ function stop() {
     }
     log('stop daemon pid=' + d.child.pid);
   }
-  if (currentChild) {
-    try { currentChild.kill(); } catch (e) { /* ignore */ }
-    log('stop pid=' + currentChild.pid);
-    currentChild = null;
-  }
+  const kids = Array.from(running);
+  running.clear();
+  for (const child of kids) killChild(child);
+  if (kids.length) log('stop children=' + kids.length + ' pids=' + kids.map((c) => c.pid).join(','));
 }
 
-/** 扩展停用 / 重载时调用：收掉常驻进程，避免留下孤儿 powershell。 */
+/** 扩展停用 / 重载时调用：收掉常驻进程和所有播放进程，避免留下孤儿 powershell/afplay。 */
 function shutdown() {
-  setStopFlag();
+  stop();
   killDaemon();
   clearStopFlag();
   try { if (fs.existsSync(DAEMON_PS1)) fs.unlinkSync(DAEMON_PS1); } catch (e) { /* ignore */ }

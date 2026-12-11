@@ -222,10 +222,17 @@ async function main() {
 
   if (!text.trim()) return;
 
+  // 这一轮回复的标识：停止朗读后，同一轮的后续文本会被静音，
+  // 换一轮（新的 generation_id）才会继续自动朗读。
+  const turn = best && best.payload && best.payload.generation_id
+    ? String(best.payload.generation_id)
+    : undefined;
+
   log('speak chars=' + text.length
     + ' enc#' + (best ? best.index : -1)
-    + ' conv=' + (best ? (best.payload.conversation_id || '-') : '-'));
-  await post({ text, stream: true });
+    + ' conv=' + (best ? (best.payload.conversation_id || '-') : '-')
+    + ' turn=' + (turn || '-'));
+  await post({ text, stream: true, turn });
 }
 
 main()

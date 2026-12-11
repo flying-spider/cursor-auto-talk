@@ -16,24 +16,26 @@
 
 ### 方式一：安装仓库里打包好的扩展（推荐，不需要 Node.js）
 
-仓库自带打包好的 `cursor-auto-tts/cursor-auto-tts-0.1.0.vsix`，下载后直接安装：
+仓库自带打包好的 `cursor-auto-tts/cursor-auto-tts-0.2.0.vsix`，下载后直接安装：
 
-下载地址：<https://github.com/flying-spider/cursor-auto-talk/raw/main/cursor-auto-tts/cursor-auto-tts-0.1.0.vsix>
+下载地址：<https://github.com/flying-spider/cursor-auto-talk/raw/main/cursor-auto-tts/cursor-auto-tts-0.2.0.vsix>
 （浏览器里打开会直接下载；也可以用 `git clone` 后从本地文件安装）
 
 **Windows**
 
-1. 下载 `cursor-auto-tts-0.1.0.vsix`，例如保存到 `D:\下载\cursor-auto-tts-0.1.0.vsix`
+1. 下载 `cursor-auto-tts-0.2.0.vsix`，例如保存到 `D:\下载\cursor-auto-tts-0.2.0.vsix`
 2. 打开 Cursor，按 `Ctrl+Shift+P` 调出命令面板，输入并选择 `Extensions: Install from VSIX...`，选中刚才的文件
 3. 再按 `Ctrl+Shift+P`，执行 `Developer: Reload Window` 让扩展生效
 4. 状态栏右侧出现「自动朗读:开」，点一下可以关闭；`Alt+R` 朗读选中或剪贴板文本，`Ctrl+Alt+S` 停止
+   （朗读时点状态栏上的「朗读中…」也是停止）
 
 **macOS**
 
-1. 下载同一个 `cursor-auto-tts-0.1.0.vsix`，例如保存到「下载」文件夹
+1. 下载同一个 `cursor-auto-tts-0.2.0.vsix`，例如保存到「下载」文件夹
 2. 打开 Cursor，按 `⇧⌘P` 调出命令面板，输入并选择 `Extensions: Install from VSIX...`，选中该文件
 3. 再按 `⇧⌘P`，执行 `Developer: Reload Window`
-4. 快捷键相应换成 macOS 的写法：`⌥R` 朗读，`⌃⌥S` 停止；`Ctrl+Shift+P` 一律是 `⇧⌘P`
+4. 快捷键相应换成 macOS 的写法：`⌥R` 朗读，`⌃⌥S` 停止，`⌥]` / `⌥[` 加快 / 减慢语速；
+   `Ctrl+Shift+P` 一律是 `⇧⌘P`
 5. 配置 hooks 时请用仓库自带的 `run-hook.sh` 启动器，原因见下一节
 
 ### 方式二：从源码构建
@@ -43,7 +45,7 @@ git clone https://github.com/flying-spider/cursor-auto-talk.git
 cd cursor-auto-talk/cursor-auto-tts
 npm install
 npm test             # 可选：自测，不发网络请求、不发声
-npm run package      # 重新生成 cursor-auto-tts-0.1.0.vsix
+npm run package      # 重新生成 cursor-auto-tts-0.2.0.vsix
 ```
 
 生成后按方式一安装该 vsix。也可以不打包，直接在 Cursor 里执行
@@ -90,8 +92,8 @@ npm run package      # 重新生成 cursor-auto-tts-0.1.0.vsix
 
 - 上面的路径指向**克隆下来的仓库目录**，这个路径稳定、扩展升级也不会变。如果只用 vsix 安装、没有克隆仓库，
   也可以指向扩展自己的安装目录：Windows 是
-  `%USERPROFILE%\.cursor\extensions\local.cursor-auto-tts-0.1.0\hooks\after-agent-response.js`，
-  macOS 是 `~/.cursor/extensions/local.cursor-auto-tts-0.1.0/hooks/run-hook.sh`。
+  `%USERPROFILE%\.cursor\extensions\local.cursor-auto-tts-0.2.0\hooks\after-agent-response.js`，
+  macOS 是 `~/.cursor/extensions/local.cursor-auto-tts-0.2.0/hooks/run-hook.sh`。
 - macOS 请用 `run-hook.sh` 而不是直接写 `node`：从 Dock 启动的 Cursor 继承的是极简 PATH
   （通常只有 `/usr/bin:/bin:/usr/sbin:/sbin`），找不到 Homebrew / nvm 安装的 node。
   启动器会依次尝试 PATH、`/opt/homebrew/bin/node`、`/usr/local/bin/node` 和 nvm/volta/fnm 的默认路径。
@@ -107,9 +109,23 @@ npm run package      # 重新生成 cursor-auto-tts-0.1.0.vsix
 1. **切段**：按句末标点切成小段（每段最多 `segmentChars` 字，默认 60），第一段合成完立刻出声；
 2. **并行合成**：同时合成 `synthesisConcurrency` 段（默认 3）。edge-tts 合成速度约为实时的 4 倍，
    后面的句子在前一句还在播时就已准备好；
-3. **成批播放**：把已经合成好的连续段落拼成一条 mp3，交给常驻播放进程一次播完，
-   避免「每念一句都要重启播放器」造成的段间空档；句子自带的尾音留白保留，语义停顿不变；
-4. **失败回退**：合成连续失败时退回系统语音，不会整条哑掉。
+3. **逐段播放 + 标点停顿**：一段一段播，每段念完后按它的结尾标点停一下
+   （句号/问号/感叹号 = `segmentPauseMs`，默认 200ms；分号 = 0.75 倍；逗号/顿号 = 0.5 倍）。
+   以前是把几段拼成一条 mp3 连着播，句子之间没有换气、听起来像一口气冲下去；
+4. **立即停止**：点「停止朗读」（命令面板、快捷键、或点状态栏上的「朗读中…」）会马上杀掉播放进程，
+   并静音本轮回复剩下的内容 —— 不会出现「按了停止它接着念」「停止之后又被新到的句子重新唤醒」；
+   下一轮回复（或手动 `Alt+R`）会自动恢复朗读；
+5. **失败回退**：合成连续失败时退回系统语音，不会整条哑掉。
+
+## 调整语速
+
+状态栏上会显示当前倍速（如「自动朗读:开 1.2×」）。三种改法：
+
+- 快捷键：`Alt+]` 加快 10%，`Alt+[` 减慢 10%（macOS 为 `⌥]` / `⌥[`）；
+- 命令面板：「朗读语速：加快 / 减慢 / 选择… / 恢复默认」；
+- 设置里的 `cursorAutoTts.rate`：`+20%`、`-10%` 是相对百分比，`1.2`、`120%` 是倍速，效果相同。
+
+语速由 edge-tts 合成时直接应用，不会像播放器变速那样变调。改完之后新合成的句子立即生效。
 
 ## 自测
 

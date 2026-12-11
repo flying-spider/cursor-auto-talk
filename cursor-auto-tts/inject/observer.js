@@ -54,12 +54,13 @@
     'details',
   ].join(', ');
 
-  const state = new WeakMap(); // el -> { last: string, pending: string }
+  const state = new WeakMap(); // el -> { last: string, pending: string, turn: string }
   const MAX_TRACKED = 6;       // 只跟踪最近几条消息节点，避免遍历整段历史
   let sendChain = Promise.resolve();
   let minEmit = MIN_EMIT;
   let scanTimer = null;
   let quietTimer = null;
+  let nodeSeq = 0;             // 给每个消息节点发一个轮次标识，用于「停止后别接着念」
 
   // 从扩展的 /status 读一下阈值，读不到就用默认值
   fetch('http://127.0.0.1:' + PORT + '/status')
@@ -103,7 +104,7 @@
     return [buffer.slice(0, last + 1), buffer.slice(last + 1)];
   }
 
-  function send(text, force) {
+  function send(text, force, turn) {
     const t = (text || '').trim();
     if (t.length < (force ? 1 : minEmit)) return;    // force=true 用于收尾的半句
     // 串行发送，保证分片顺序
@@ -111,7 +112,7 @@
       return fetch('http://127.0.0.1:' + PORT + '/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: t, stream: true }),
+        body: JSON.stringify({ text: t, stream: true, turn: turn }),
       }).catch(function () {});
     });
   }
@@ -123,7 +124,7 @@
 
     let st = state.get(node);
     if (!st) {
-      st = { last: '', pending: '' };
+      st = { last: '', pending: '', turn: 'node:' + (++nodeSeq) };
       state.set(node, st);
       if (initOnly) {
         // 注入瞬间已有内容：视作「已经念过」，避免复读历史
@@ -145,11 +146,11 @@
     if (chunk) {
       st.pending = rest;
       // 剩余部分太短就先留着，等后面的字
-      if (chunk.trim().length >= minEmit) send(chunk);
+      if (chunk.trim().length >= minEmit) send(chunk, false, st.turn);
       else st.pending = chunk + st.pending;
     }
     if (st.pending.length >= MAX_PENDING) {
-      send(st.pending);
+      send(st.pending, false, st.turn);
       st.pending = '';
     }
   }
@@ -175,7 +176,7 @@
     for (const n of list) {
       const st = state.get(n);
       if (!st || !st.pending) continue;
-      send(st.pending, true);   // 收尾：即使很短也要念出来
+      send(st.pending, true, st.turn);   // 收尾：即使很短也要念出来
       st.pending = '';
     }
   }

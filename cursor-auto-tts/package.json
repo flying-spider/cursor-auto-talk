@@ -2,7 +2,7 @@
   "name": "cursor-auto-tts",
   "displayName": "Cursor Auto TTS 朗读",
   "description": "自动/手动朗读 Cursor AI 回复：edge-tts 自然中文音色 + 系统语音回退，不依赖 Cursor 官方后端。",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -28,6 +28,22 @@
       {
         "command": "cursorAutoTts.toggle",
         "title": "开关自动朗读"
+      },
+      {
+        "command": "cursorAutoTts.rateUp",
+        "title": "朗读语速：加快"
+      },
+      {
+        "command": "cursorAutoTts.rateDown",
+        "title": "朗读语速：减慢"
+      },
+      {
+        "command": "cursorAutoTts.rateSet",
+        "title": "朗读语速：选择…"
+      },
+      {
+        "command": "cursorAutoTts.rateReset",
+        "title": "朗读语速：恢复默认"
       }
     ],
     "keybindings": [
@@ -38,6 +54,14 @@
       {
         "command": "cursorAutoTts.stop",
         "key": "ctrl+alt+s"
+      },
+      {
+        "command": "cursorAutoTts.rateUp",
+        "key": "alt+]"
+      },
+      {
+        "command": "cursorAutoTts.rateDown",
+        "key": "alt+["
       }
     ],
     "configuration": {
@@ -51,7 +75,12 @@
         "cursorAutoTts.rate": {
           "type": "string",
           "default": "+0%",
-          "description": "语速，如 +10% / -10%。"
+          "description": "语速。写 +20% / -10% 是相对基准速度的百分比，写 1.2 或 120% 是倍速（= +20%）。命令面板的「朗读语速：加快/减慢/选择」和 Alt+] / Alt+[ 改的就是这一项。"
+        },
+        "cursorAutoTts.segmentPauseMs": {
+          "type": "number",
+          "default": 200,
+          "description": "段与段之间的停顿（毫秒）。每段念完后按它的结尾标点停顿：句号/问号/感叹号 = 完整停顿，分号 = 0.75 倍，逗号/顿号 = 0.5 倍。设 0 关闭停顿（句子会连在一起）；觉得停顿太长可调到 120，太赶可调到 300。"
         },
         "cursorAutoTts.skipCodeBlocks": {
           "type": "boolean",

@@ -8,16 +8,27 @@ const Module = require('module');
 const { EventEmitter } = require('events');
 
 const calls = [];
+let holdOpen = false;   // true = 模拟「音频正在播」，进程不会自己结束
 
 function fakeSpawn(cmd, args, opts) {
   const child = new EventEmitter();
   child.pid = 4242;
+  child.kills = [];
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kill = (sig) => {
+    child.kills.push(sig || 'SIGTERM');
+    child.signalCode = sig || 'SIGTERM';
+    // 真实进程被杀之后会以非 0 退出码 / 信号结束
+    setImmediate(() => child.emit('close', null, child.signalCode));
+    return true;
+  };
   child.stdin = {
     end(text) { child._input = text; },
     write(text) { child._input = text; },
   };
   calls.push({ cmd, args, opts, child });
-  setImmediate(() => child.emit('close', 0));
+  if (!holdOpen) setImmediate(() => child.emit('close', 0));
   return child;
 }
 
@@ -58,6 +69,31 @@ function check(name, actual, expected) {
   calls.length = 0;
   player.stop();
   check('stop 不报错', true, true);
+
+  // 停止必须真的杀掉正在播放的进程（这是「按了停止还在念」的根因）
+  calls.length = 0;
+  holdOpen = true;
+  const playing = player.playMp3Buffer(Buffer.from([0xff, 0xfb, 0x10, 0x20]));
+  await new Promise((r) => setTimeout(r, 30));
+  check('播放中有一个 afplay 进程', calls.length, 1);
+  player.stop();
+  await new Promise((r) => setTimeout(r, 30));
+  check('stop 给播放进程发信号', calls[0].child.kills.length >= 1, true);
+  const played = await Promise.race([
+    playing,
+    new Promise((r) => setTimeout(() => r('HANG'), 500)),
+  ]);
+  check('被停止的播放立刻返回，不挂住队列', played, false);
+
+  // 停止之后才轮到的那一段，不应该再起来出声
+  calls.length = 0;
+  const skipped = await player.playMp3Buffer(Buffer.from([0xff, 0xfb]), { shouldPlay: () => false });
+  check('shouldPlay 返回 false 时完全不起播放进程', [skipped, calls.length], [false, 0]);
+
+  holdOpen = false;
+  calls.length = 0;
+  const again = await player.playMp3Buffer(Buffer.from([0xff, 0xfb, 0x10]));
+  check('停止之后仍能正常播放新内容', again, true);
 
   console.log('\n结果: ' + pass + ' 通过, ' + fail + ' 失败');
   process.exit(fail === 0 ? 0 : 1);
