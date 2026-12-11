@@ -4,7 +4,7 @@ const os = require('os');
 const path = require('path');
 const { TtsEngine } = require('./ttsEngine');
 const { AudioPanel } = require('./audioPanel');
-const { HttpBridge } = require('./httpBridge');
+const { HttpBridge, postToOwner } = require('./httpBridge');
 const player = require('./player');
 
 const SPOKEN_LOG = path.join(os.homedir(), '.cursor', 'cursor-tts-spoken.log');
@@ -470,28 +470,36 @@ function speakNow(text, opts) {
 async function readClipboard() {
   // prefer active editor selection, then clipboard
   const ed = vscode.window.activeTextEditor;
-  if (ed && !ed.selection.isEmpty) {
-    const sel = ed.document.getText(ed.selection);
-    if (sel && sel.trim()) {
-      speakNow(sel, { resetDedupe: true, source: 'manual' });
-      return;
-    }
+  let text = '';
+  if (ed && !ed.selection.isEmpty) text = ed.document.getText(ed.selection);
+  if (!text || !text.trim()) text = await vscode.env.clipboard.readText();
+  if (!text || !text.trim()) return;
+
+  // 本窗口不是「朗读主窗口」（端口被别人占着）时，转发给主窗口念，
+  // 否则会和主窗口各播各的，声音叠在一起
+  if (bridge && !bridge.isOwner) {
+    const ok = await postToOwner('/speak', { text, force: true });
+    if (!ok) vscode.window.setStatusBarMessage('朗读主窗口没有响应（可重启其它窗口的扩展宿主）', 3000);
+    return;
   }
-  const clip = await vscode.env.clipboard.readText();
-  speakNow(clip, { resetDedupe: true, source: 'manual' });
+
+  speakNow(text, { resetDedupe: true, source: 'manual' });
 }
 
 /**
  * 停止朗读：立刻静音。
- * 三件事一起做，缺一个都会出现「按了停止还在念」：
+ * 四件事一起做，缺一个都会出现「按了停止还在念」：
  *  1. 清空队列并打断正在跑的那一段（player.stop 杀播放进程）；
  *  2. 进入静音状态，同一轮回复后面继续投递的文本不再出声；
- *  3. 刷新状态栏，让用户看到确实停下来了。
+ *  3. 本窗口不是朗读主窗口时，把停止转发给真正在播的那个窗口；
+ *  4. 刷新状态栏，让用户看到确实停下来了。
  */
 function stop() {
   if (queue) queue.halt();
   if (panel) panel.stop();
   updateStatus(false);
+  // 声音可能是在另一个 Cursor 窗口里放的（本机只有一个朗读端口，先占到端口的窗口在念）
+  if (bridge && !bridge.isOwner) postToOwner('/stop');
   vscode.window.setStatusBarMessage('已停止朗读（本条回复剩下的内容不再朗读）', 2500);
 }
 
